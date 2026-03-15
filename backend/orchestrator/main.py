@@ -11,6 +11,7 @@ from app.main import app as shared_app
 from app.main import query_endpoint
 from app.models import ChatMessage, QueryRequest
 from app.services.carbon_estimator import tons_to_grams
+from semantic_retrieval import SemanticRetriever
 
 RUN_STATUS_COMPLETED = "completed"
 RUN_STATUS_RUNNING = "running"
@@ -21,6 +22,7 @@ RUN_STORE: dict[str, dict] = {}
 SOURCE_STORE: dict[str, dict] = {}
 
 app = shared_app
+retriever = SemanticRetriever()
 
 
 class CreateRunRequest(BaseModel):
@@ -61,7 +63,7 @@ async def create_run(request: CreateRunRequest):
             "fullText": source.model_dump(),
         }
 
-    return {"runId": run_id, "status": RUN_STATUS_RUNNING, "createdAt": created_at}
+    return {"runId": run_id, "status": RUN_STORE[run_id]["status"], "createdAt": created_at}
 
 
 @app.get("/api/runs")
@@ -136,3 +138,11 @@ async def get_source(source_id: str):
     if not source:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found")
     return source
+
+@app.get("/api/stats")
+async def get_stats():
+    return retriever.get_index_stats()
+
+@app.get("/api/debug/retrieval")
+async def debug_retrieval(query: str):
+    return retriever.debug_search(query)
