@@ -42,7 +42,7 @@ class CrossEncoderReranker:
             return []
 
         if len(chunks) <= top_k:
-            return chunks
+            return [chunk.copy() for chunk in chunks]
 
         model = self.get_model()
 
@@ -68,7 +68,8 @@ class CrossEncoderReranker:
         # Return top_k, remove the temporary score field
         results = []
         for chunk in scored_chunks[:top_k]:
-            chunk.pop("cross_encoder_score", None)
-            results.append(chunk)
+            chunk_copy = chunk.copy()
+            chunk_copy.pop("cross_encoder_score", None)
+            results.append(chunk_copy)
 
         return results

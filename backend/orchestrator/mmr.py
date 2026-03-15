@@ -34,9 +34,12 @@ def mmr_rerank(
         return []
 
     if len(chunks) <= top_k:
+        results = []
         for c in chunks:
-            c.pop("embedding", None)
-        return chunks
+            copied = c.copy()
+            copied.pop("embedding", None)
+            results.append(copied)
+        return results
 
     query_vec = np.array(query_embedding)
     embeddings = [np.array(c["embedding"]) for c in chunks]

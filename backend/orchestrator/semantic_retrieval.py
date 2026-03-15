@@ -6,7 +6,7 @@ from elasticsearch import Elasticsearch
 from sentence_transformers import SentenceTransformer
 from mmr import mmr_rerank
 from cross_encoder import CrossEncoderReranker
-from collections import Counter
+from retrieval_utils import merge_hits, dedupe_by_bill
 
 
 class SemanticRetriever:
@@ -146,20 +146,34 @@ class SemanticRetriever:
             )
         return results
 
-    def search(
-        self, query: str, top_k: int = 5, state: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
-
+    def search(self, query: str, top_k: int = 5, state: Optional[str] = None) -> List[Dict[str, Any]]:
         qvec = self.embed_query(query)
-        raw = self.vector_search(qvec, fetch_k=50, state=state)
-        chunks = self.format_hits(raw)
 
-        # MMR: 50 -> top 15 (diverse)
-        mmr_results = mmr_rerank(chunks, query_embedding=qvec, top_k=15)
+        keyword_raw = self.keyword_search(query, fetch_k=25, state=state)
+        vector_raw = self.vector_search(qvec, fetch_k=50, state=state)
 
-        # Cross-encoder: 15 -> top 5 (most relevant)
+        keyword_hits = self.format_hits(keyword_raw)
+        vector_hits = self.format_hits(vector_raw)
+
+        merged_hits = merge_hits(keyword_hits, vector_hits)
+
+        # MMR needs embeddings, so keep only hits that actually have them
+        merged_hits_with_embeddings = [
+            hit for hit in merged_hits if hit.get("embedding") is not None
+        ]
+
+        if not merged_hits_with_embeddings:
+            return dedupe_by_bill(keyword_hits, top_k=top_k)
+
+        mmr_results = mmr_rerank(
+            merged_hits_with_embeddings,
+            query_embedding=qvec,
+            top_k=15,
+        )
         cross_encoder = self.get_cross_encoder()
-        return cross_encoder.rerank(query, mmr_results, top_k=top_k)
+        reranked = cross_encoder.rerank(query, mmr_results, top_k=10)
+
+        return dedupe_by_bill(reranked, top_k=top_k)
     
 
     def get_index_stats(self) -> Dict[str, Any]:
