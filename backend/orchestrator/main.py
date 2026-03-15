@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 from semantic_retrieval import SemanticRetriever
 from pipeline import run_query_logic
 from services.nvidia_client import NvidiaLLMClient
+from session_store import SessionStore
+from followup import resolve_followup
 
 RUN_STATUS_COMPLETED = "completed"
 RUN_STATUS_RUNNING = "running"
@@ -21,6 +23,7 @@ SOURCE_STORE: dict[str, dict] = {}
 app = FastAPI(title="Propylon Orchestrator")
 retriever = SemanticRetriever()
 llm_client = NvidiaLLMClient()
+session_store = SessionStore()
 
 
 class ChatMessage(BaseModel):
@@ -31,6 +34,7 @@ class ChatMessage(BaseModel):
 class CreateRunRequest(BaseModel):
     query: str
     chat_history: list[ChatMessage] = Field(default_factory=list)
+    session_id: str | None = None
 
 
 def get_iso_timestamp() -> str:
@@ -41,14 +45,27 @@ def get_iso_timestamp() -> str:
 async def create_run(request: CreateRunRequest):
     run_id = f"run_{uuid.uuid4().hex[:12]}"
     created_at = get_iso_timestamp()
+
+    effective_query = request.query
+
+    if request.session_id:
+        previous_turns = session_store.get_turns(request.session_id)
+        if previous_turns:
+            previous_docs = previous_turns[-1].get("documents", [])
+            matched_doc = resolve_followup(request.query, previous_docs)
+            if matched_doc:
+                effective_query = f"{matched_doc['bill_id']} {matched_doc['title']}"
+
     RUN_STORE[run_id] = {
         "query": request.query,
+        "effectiveQuery": effective_query,
         "createdAt": created_at,
         "status": RUN_STATUS_RUNNING,
+        "sessionId": request.session_id,
     }
 
     result = await run_query_logic(
-        query=request.query,
+        query=effective_query,
         retriever=retriever,
         llm_client=llm_client,
         top_k=5,
@@ -65,10 +82,22 @@ async def create_run(request: CreateRunRequest):
             "fullText": source,
         }
 
+    if request.session_id:
+        session_store.add_turn(
+            request.session_id,
+            {
+                "query": request.query,
+                "effective_query": effective_query,
+                "answer": result["answer"],
+                "documents": result["documents"],
+            },
+        )
+
     return {
         "runId": run_id,
         "status": RUN_STORE[run_id]["status"],
         "createdAt": created_at,
+        "sessionId": request.session_id,
     }
 
 
@@ -105,6 +134,7 @@ async def get_run(run_id: str):
     return {
         "runId": run_id,
         "status": run.get("status", RUN_STATUS_COMPLETED),
+        "sessionId": run.get("sessionId"),
         "title": f"Legal Analysis: {run.get('query')}",
         "lastUpdatedAt": run["createdAt"],
         "keyFinding": {
