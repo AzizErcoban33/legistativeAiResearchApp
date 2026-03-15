@@ -3,15 +3,12 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import HTTPException
-from pydantic import BaseModel
-from pydantic import Field
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
 
-from app.main import app as shared_app
-from app.main import query_endpoint
-from app.models import ChatMessage, QueryRequest
-from app.services.carbon_estimator import tons_to_grams
 from semantic_retrieval import SemanticRetriever
+from pipeline import run_query_logic
+from services.nvidia_client import NvidiaLLMClient
 
 RUN_STATUS_COMPLETED = "completed"
 RUN_STATUS_RUNNING = "running"
@@ -21,14 +18,19 @@ DEFAULT_CARBON_G = 0.3
 RUN_STORE: dict[str, dict] = {}
 SOURCE_STORE: dict[str, dict] = {}
 
-app = shared_app
+app = FastAPI(title="Propylon Orchestrator")
 retriever = SemanticRetriever()
+llm_client = NvidiaLLMClient()
+
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
 
 
 class CreateRunRequest(BaseModel):
     query: str
     chat_history: list[ChatMessage] = Field(default_factory=list)
-    max_reasoning_steps: int | None = None
 
 
 def get_iso_timestamp() -> str:
@@ -45,25 +47,29 @@ async def create_run(request: CreateRunRequest):
         "status": RUN_STATUS_RUNNING,
     }
 
-    result = await query_endpoint(
-        QueryRequest(
-            query=request.query,
-            chat_history=request.chat_history,
-            max_reasoning_steps=request.max_reasoning_steps,
-        )
+    result = await run_query_logic(
+        query=request.query,
+        retriever=retriever,
+        llm_client=llm_client,
+        top_k=5,
     )
-    RUN_STORE[run_id]["result"] = result.model_dump()
+
+    RUN_STORE[run_id]["result"] = result
     RUN_STORE[run_id]["status"] = RUN_STATUS_COMPLETED
 
-    for idx, source in enumerate(result.sources, start=1):
+    for idx, source in enumerate(result["documents"], start=1):
         source_id = f"{run_id}_src_{idx:03d}"
         SOURCE_STORE[source_id] = {
             "sourceId": source_id,
-            "title": source.title,
-            "fullText": source.model_dump(),
+            "title": source["title"],
+            "fullText": source,
         }
 
-    return {"runId": run_id, "status": RUN_STORE[run_id]["status"], "createdAt": created_at}
+    return {
+        "runId": run_id,
+        "status": RUN_STORE[run_id]["status"],
+        "createdAt": created_at,
+    }
 
 
 @app.get("/api/runs")
@@ -94,7 +100,7 @@ async def get_run(run_id: str):
     answer = result.get("answer", "No answer generated.")
     reasoning_steps = result.get("reasoning_steps", [])
     carbon_tons = float(result.get("carbonCountInTons", 0.0))
-    carbon_grams = tons_to_grams(carbon_tons) if carbon_tons else DEFAULT_CARBON_G
+    carbon_grams = carbon_tons * 1_000_000 if carbon_tons else DEFAULT_CARBON_G
 
     return {
         "runId": run_id,
@@ -121,7 +127,7 @@ async def get_run(run_id: str):
             "suggestedActions": [],
         },
         "reasoningPath": {
-            "engine": "langgraph",
+            "engine": "orchestrator_pipeline",
             "steps": reasoning_steps,
             "trustScore": DEFAULT_TRUST_SCORE,
             "carbonTotalG": carbon_grams,
@@ -138,6 +144,10 @@ async def get_source(source_id: str):
     if not source:
         raise HTTPException(status_code=404, detail=f"Source {source_id} not found")
     return source
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
 
 @app.get("/api/stats")
 async def get_stats():
