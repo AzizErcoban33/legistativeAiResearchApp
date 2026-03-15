@@ -6,6 +6,7 @@ from elasticsearch import Elasticsearch
 from sentence_transformers import SentenceTransformer
 from mmr import mmr_rerank
 from cross_encoder import CrossEncoderReranker
+from collections import Counter
 
 
 class SemanticRetriever:
@@ -90,6 +91,35 @@ class SemanticRetriever:
             body["knn"]["filter"] = {"term": {"state": state_filter}}
 
         return client.search(index=self.index_name, body=body)
+    
+    def keyword_search(self, query: str, fetch_k: int = 20, state: Optional[str] = None) -> Dict[str, Any]:
+        client = self.get_es_client()
+        must_filters = []
+        if state or self.state_code:
+            must_filters.append({"term": {"state": state or self.state_code}})
+
+        body: Dict[str, Any] = {
+            "size": fetch_k,
+            "_source": [
+                "bill_id", "state", "session", "title", "policy_area",
+                "bill_type", "bill_number", "latest_action", "chunk_id", "chunk_text"
+            ],
+            "query": {
+                "bool": {
+                    "must": [
+                        {
+                            "multi_match": {
+                                "query": query,
+                                "fields": ["title^4", "policy_area^3", "chunk_text^2", "latest_action"],
+                                "type": "best_fields"
+                            }
+                        }
+                    ],
+                    "filter": must_filters
+                }
+            }
+        }
+        return client.search(index=self.index_name, body=body)
 
     @staticmethod
     def format_hits(raw_res: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -130,3 +160,42 @@ class SemanticRetriever:
         # Cross-encoder: 15 -> top 5 (most relevant)
         cross_encoder = self.get_cross_encoder()
         return cross_encoder.rerank(query, mmr_results, top_k=top_k)
+    
+
+    def get_index_stats(self) -> Dict[str, Any]:
+        client = self.get_es_client()
+
+        count_res = client.count(index=self.index_name)
+        total_chunks = count_res.get("count", 0)
+
+        agg_body = {
+            "size": 0,
+            "aggs": {
+                "unique_bills": {"cardinality": {"field": "bill_id"}},
+                "top_policy_areas": {"terms": {"field": "policy_area.keyword", "size": 20}},
+                "top_bill_types": {"terms": {"field": "bill_type.keyword", "size": 10}},
+                "top_sessions": {"terms": {"field": "session", "size": 10}},
+            },
+        }
+        agg_res = client.search(index=self.index_name, body=agg_body)
+        aggs = agg_res.get("aggregations", {})
+
+        return {
+            "index_name": self.index_name,
+            "total_chunks": total_chunks,
+            "unique_bills": aggs.get("unique_bills", {}).get("value", 0),
+            "top_policy_areas": aggs.get("top_policy_areas", {}).get("buckets", []),
+            "top_bill_types": aggs.get("top_bill_types", {}).get("buckets", []),
+            "top_sessions": aggs.get("top_sessions", {}).get("buckets", []),
+        }
+
+    def debug_search(self, query: str, state: Optional[str] = None) -> Dict[str, Any]:
+        qvec = self.embed_query(query)
+        keyword_raw = self.keyword_search(query, fetch_k=10, state=state)
+        vector_raw = self.vector_search(qvec, fetch_k=10, state=state)
+
+        return {
+            "query": query,
+            "keyword_hits": self.format_hits(keyword_raw),
+            "vector_hits": self.format_hits(vector_raw),
+        }
