@@ -74,7 +74,7 @@ def get_settings():
     settings["CONGRESS_NUMBER"] = os.getenv("CONGRESS_NUMBER", "118").strip()
 
     # Safe parsing for SEARCH_LIMIT
-    limit_raw = os.getenv("SEARCH_LIMIT", "10").strip()
+    limit_raw = os.getenv("SEARCH_LIMIT", "100").strip()
     try:
         settings["SEARCH_LIMIT"] = int(limit_raw)
     except ValueError as e:
@@ -83,5 +83,16 @@ def get_settings():
     # Simple guardrails
     if settings["SEARCH_LIMIT"] < 1:
         settings["SEARCH_LIMIT"] = 1
+
+    member_bill_limit_raw = os.getenv("MEMBER_BILL_LIMIT", "100").strip()
+    try:
+        settings["MEMBER_BILL_LIMIT"] = int(member_bill_limit_raw)
+    except ValueError as e:
+        raise ValueError("MEMBER_BILL_LIMIT must be an integer.") from e
+
+    settings["MAX_ACTIONS"] = int(os.getenv("MAX_ACTIONS", "20").strip())
+
+
+    
 
     return settings

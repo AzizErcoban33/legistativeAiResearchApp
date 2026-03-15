@@ -82,6 +82,8 @@ class SearchStore:
                         "chunk_id": {"type": "integer"},
                         "chunk_text": {"type": "text"},
                         "embedding": {"type": "knn_vector", "dimension": vector_dim},
+                        "subjects": {"type": "keyword"},
+                        "source_url": {"type": "keyword"},
                     }
                 },
             }
@@ -107,6 +109,8 @@ class SearchStore:
                             "index": True,
                             "similarity": "cosine",
                         },
+                        "subjects": {"type": "keyword"},
+                        "source_url": {"type": "keyword"},
                     }
                 }
             }

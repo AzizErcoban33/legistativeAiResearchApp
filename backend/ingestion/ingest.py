@@ -17,7 +17,12 @@ def strip_html(text):
 
 
 def extract_text_from_congress_bill(
-    bill_detail, summaries, actions=None, subjects=None, state_code="TX"
+    bill_detail,
+    summaries,
+    actions=None,
+    subjects=None,
+    state_code="TX",
+    max_actions=20,
 ):
     """
     Convert Congress.gov bill detail + summaries into:
@@ -41,6 +46,11 @@ def extract_text_from_congress_bill(
     if la and isinstance(la, dict):
         latest_action = la.get("text", "")
 
+    subjects_list = []
+    if subjects:
+        leg_subjects = subjects.get("legislativeSubjects", [])
+        subjects_list = [s.get("name", "") for s in leg_subjects if s.get("name")]
+
     meta = {
         "bill_id": str(bill_id),
         "state": str(state_code),
@@ -50,6 +60,8 @@ def extract_text_from_congress_bill(
         "bill_type": str(bill_type).upper(),
         "bill_number": str(bill_number),
         "latest_action": str(latest_action),
+        "subjects": subjects_list,
+        "source_url": f"https://www.congress.gov/bill/{congress}th-congress/{bill_type.lower()}-bill/{bill_number}",
     }
 
     # Build searchable text: title + policy area + summaries
@@ -75,7 +87,7 @@ def extract_text_from_congress_bill(
                 text_parts.append("Subjects: " + ", ".join(names))
 
     if actions:
-        for action in actions[:10]:
+        for action in actions[:max_actions]:
             action_text = action.get("text", "").strip()
             if action_text:
                 text_parts.append(action_text)
@@ -84,7 +96,7 @@ def extract_text_from_congress_bill(
     return meta, text
 
 
-def discover_tx_bills(client, state_code, congress_number, limit):
+def discover_tx_bills(client, state_code, congress_number, limit, member_bill_limit=100):
     """
     Discover bills sponsored by members from the given state.
     """
@@ -112,7 +124,7 @@ def discover_tx_bills(client, state_code, congress_number, limit):
         print(f"  Fetching bills for {member_name} ({bioguide_id})...")
 
         try:
-            member_bills = client.get_member_bills(bioguide_id, limit=50)
+            member_bills = client.get_member_bills(bioguide_id, limit=member_bill_limit)
         except Exception as e:
             print(f"    Warning: Error fetching bills for {bioguide_id}: {e}")
             continue
@@ -144,7 +156,7 @@ def discover_tx_bills(client, state_code, congress_number, limit):
                     "title": bill.get("title", ""),
                 }
             )
-
+    bills.sort(key=lambda b: (b.get("type", ""), int(b.get("number", "0")) if str(b.get("number", "")).isdigit() else 0))
     return bills
 
 
@@ -185,6 +197,7 @@ def main():
             state_code=settings["STATE_CODE"],
             congress_number=settings["CONGRESS_NUMBER"],
             limit=settings["SEARCH_LIMIT"],
+            member_bill_limit=settings["MEMBER_BILL_LIMIT"],
         )
 
     if not bills_to_ingest:
@@ -246,6 +259,7 @@ def main():
             actions=actions,
             subjects=subjects,
             state_code=settings["STATE_CODE"],
+            max_actions=settings["MAX_ACTIONS"],
         )
 
         if not text:
@@ -276,6 +290,8 @@ def main():
                     "bill_type": meta.get("bill_type", ""),
                     "bill_number": meta.get("bill_number", ""),
                     "latest_action": meta.get("latest_action", ""),
+                    "subjects": meta.get("subjects", []),
+                    "source_url": meta.get("source_url", ""),
                     "chunk_id": ci,
                     "chunk_text": chunks[ci],
                     "embedding": vectors[ci],
