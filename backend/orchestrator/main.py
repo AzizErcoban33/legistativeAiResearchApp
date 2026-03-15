@@ -102,7 +102,7 @@ async def create_run(request: CreateRunRequest):
             "error": "",
         }
         result = await graph_app.ainvoke(initial_state)
-        if not chat_history:
+        if not chat_history and not result.get("error"):
             query_cache.set(request.query, result)
 
     # Save turn to history
