@@ -1,15 +1,15 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import uuid
 from datetime import datetime, timezone
-import re
 from graph import app as graph_app
 from semantic_retrieval import SemanticRetriever
 from url_utils import resolve_source_url
 from cache import QueryCache
 import re
+from chat_history import ChatHistory
 
 app = FastAPI(title="Orchestrator API")
 
@@ -25,6 +25,7 @@ app.add_middleware(
 # Models (Schema)
 class CreateRunRequest(BaseModel):
     query: str
+    session_id: Optional[str] = None
 
 
 class RunResponse(BaseModel):
@@ -53,6 +54,7 @@ DEFAULT_CARBON_G = 0.5
 RUN_STORE = {}
 SOURCE_STORE = {}
 query_cache = QueryCache(ttl_seconds=3600, max_size=100)
+chat_history_store = ChatHistory(max_turns=20, session_ttl=7200)
 
 
 def get_iso_timestamp():
@@ -74,7 +76,16 @@ async def create_run(request: CreateRunRequest):
     # Trigger LangGraph workflow (async in background in real app)
     # For now, we just invoke it so we verify it works
     # Check cache first
-    cached_result = query_cache.get(request.query)
+    # Get chat history if session provided
+    session_id = request.session_id
+    chat_history = []
+    if session_id:
+        chat_history = chat_history_store.get_history(session_id)
+
+    # Skip cache if there's chat history (context-dependent answers)
+    cached_result = None
+    if not chat_history:
+        cached_result = query_cache.get(request.query)
 
     if cached_result:
         result = cached_result
@@ -83,6 +94,7 @@ async def create_run(request: CreateRunRequest):
             "query": request.query,
             "processed_query": "",
             "documents": [],
+            "chat_history": chat_history,
             "answer": "",
             "model_used": "",
             "provider_used": "",
@@ -90,7 +102,13 @@ async def create_run(request: CreateRunRequest):
             "error": "",
         }
         result = await graph_app.ainvoke(initial_state)
-        query_cache.set(request.query, result)
+        if not chat_history:
+            query_cache.set(request.query, result)
+
+    # Save turn to history
+    if session_id:
+        answer = result.get("answer", "")
+        chat_history_store.add_turn(session_id, request.query, answer)
 
     # In a real app we'd update the run result here
     RUN_STORE[run_id]["result"] = result
