@@ -35,10 +35,41 @@ nvidia_client = NvidiaLLMClient()
 hf_client = HuggingFaceLLMClient()
 
 
-def query_rewriter(state: AgentState):
+async def query_rewriter(state: AgentState):
     query = state.get("query", "")
-    # Placeholder for future query rewriting, keep simple for now.
-    return {"processed_query": query}
+    chat_history = state.get("chat_history", [])
+
+    # No history = no rewriting needed
+    if not chat_history:
+        return {"processed_query": query}
+
+    # Use LLM to rewrite the query with context
+    history_text = "\n".join(
+        f"{t['role'].capitalize()}: {t['content'][:200]}"
+        for t in chat_history[-6:]
+    )
+
+    rewrite_prompt = (
+        "Given this conversation history:\n"
+        f"{history_text}\n\n"
+        f"The user now asks: {query}\n\n"
+        "Rewrite the user's query as a standalone search query that includes "
+        "the specific bill names, numbers, or topics from the conversation. "
+        "Return ONLY the rewritten query, nothing else."
+    )
+
+    try:
+        response = await nvidia_client.generate(
+            system_prompt="You rewrite queries to be self-contained for search.",
+            user_prompt=rewrite_prompt,
+            max_tokens=100,
+        )
+        rewritten = response.content.strip()
+        logger.info("Query rewritten: '%s' -> '%s'", query, rewritten)
+        return {"processed_query": rewritten}
+    except Exception as e:
+        logger.warning("Query rewrite failed: %s, using original", e)
+        return {"processed_query": query}
 
 
 def retrieve_docs(state: AgentState):
