@@ -5,7 +5,7 @@ from langgraph.graph import StateGraph, END
 
 from config import getSettings
 from semantic_retrieval import SemanticRetriever
-from prompts.rag_prompt import SYSTEM_PROMPT, build_rag_user_prompt
+from prompts.rag_prompt import SYSTEM_PROMPT, build_rag_user_prompt, build_rag_user_prompt_with_history
 from services.nvidia_client import NvidiaLLMClient
 from services.hf_client import HuggingFaceLLMClient
 
@@ -16,6 +16,7 @@ class AgentState(TypedDict):
     query: str
     processed_query: str
     documents: List[dict]
+    chat_history: List[dict]
     answer: str
     model_used: str
     provider_used: str
@@ -90,7 +91,14 @@ async def generate_answer(state: AgentState):
     if error:
         return {"answer": f"I encountered an error before generation: {error}"}
 
-    user_prompt = build_rag_user_prompt(query, documents)
+    chat_history = state.get("chat_history", [])
+
+    # use history
+    if chat_history:
+        user_prompt = build_rag_user_prompt_with_history(query, documents, chat_history)
+    else:
+        user_prompt = build_rag_user_prompt(query, documents)
+
     provider = _route_provider(query, len(documents))
 
     try:
