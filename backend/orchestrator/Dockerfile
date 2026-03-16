@@ -8,11 +8,11 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y gcc
 
 # Install Python dependencies
-COPY requirements.txt .
+COPY backend/orchestrator/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy project
-COPY . .
+# Copy backend package only
+COPY backend ./backend
 
-# Run the shared FastAPI application used by the orchestrator.
+# Run the orchestrator FastAPI application
 CMD ["uvicorn", "backend.orchestrator.main:app", "--host", "0.0.0.0", "--port", "8000"]
