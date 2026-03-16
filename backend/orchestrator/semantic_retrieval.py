@@ -4,9 +4,9 @@ from typing import Any, Dict, List, Optional
 
 from elasticsearch import Elasticsearch
 from sentence_transformers import SentenceTransformer
-from mmr import mmr_rerank
-from cross_encoder import CrossEncoderReranker
-from retrieval_utils import merge_hits, dedupe_by_bill
+from backend.orchestrator.mmr import mmr_rerank
+from backend.orchestrator.cross_encoder import CrossEncoderReranker
+from backend.orchestrator.retrieval_utils import merge_hits, dedupe_by_bill
 
 
 class SemanticRetriever:

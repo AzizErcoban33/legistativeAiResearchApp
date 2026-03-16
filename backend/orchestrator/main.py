@@ -6,11 +6,11 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from semantic_retrieval import SemanticRetriever
-from pipeline import run_query_logic
-from services.nvidia_client import NvidiaLLMClient
-from session_store import SessionStore
-from followup import resolve_followup
+from backend.orchestrator.semantic_retrieval import SemanticRetriever
+from backend.orchestrator.pipeline import run_query_logic
+from backend.orchestrator.services.nvidia_client import NvidiaLLMClient
+from backend.orchestrator.session_store import SessionStore
+from backend.orchestrator.followup import resolve_followup
 
 RUN_STATUS_COMPLETED = "completed"
 RUN_STATUS_RUNNING = "running"

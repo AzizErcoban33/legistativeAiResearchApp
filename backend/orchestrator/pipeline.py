@@ -1,6 +1,9 @@
 from typing import Any, Dict
 
-from prompts.rag_prompt import SYSTEM_PROMPT, build_rag_user_prompt
+from backend.orchestrator.prompts.rag_prompt import (
+    SYSTEM_PROMPT,
+    build_rag_user_prompt,
+)
 
 
 async def run_query_logic(query: str, retriever, llm_client, top_k: int = 5) -> Dict[str, Any]:
